@@ -13,7 +13,7 @@
     .controls { display: flex; justify-content: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
     select, button { padding: 10px 16px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 15px; cursor: pointer; }
     button:hover { background: #334155; }
-    .card { background: #1e293b; border-radius: 12px; padding: 20px; margin-bottom: 24px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+    .card { background: #1e293b; border-radius: 12px; padding: 20px; margin-bottom: 24px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; margin-top: 10px; }
     th, td { padding: 12px; text-align: left; border-bottom: 1px solid #334155; }
     th { color: #94a3b8; font-weight: 600; }
@@ -22,6 +22,7 @@
     .draw { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid #64748b; }
     .lose { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; }
     .hit-text { color: #f87171; font-size: 13px; }
+    .num-col { text-align: center; }
   </style>
 </head>
 <body>
@@ -57,6 +58,23 @@
     </div>
 
     <div class="card">
+      <h3 id="seasonCoffeeHeader" style="margin-top:0;">สรุปยอดค่ากาแฟสะสมทั้งฤดูกาล (GW1 - ปัจจุบัน)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>อันดับ</th>
+            <th>ทีม / ผู้จัดการทีม</th>
+            <th class="num-col">ได้กินฟรี ☕</th>
+            <th class="num-col">เสมอตัว 😐</th>
+            <th class="num-col">เจ้ามือจ่าย 💸</th>
+            <th class="num-col">สุทธิ (แก้ว)</th>
+          </tr>
+        </thead>
+        <tbody id="seasonCoffeeBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
       <canvas id="fplChart" height="120"></canvas>
     </div>
   </div>
@@ -78,6 +96,7 @@
           opt.innerText = `Gameweek ${i}`;
           gwSelect.appendChild(opt);
         }
+        renderSeasonCoffeeStats();
         renderDashboard();
       } catch (e) {
         document.getElementById('standingsBody').innerHTML = '<tr><td colspan="6">ยังไม่มีไฟล์ data.json กรุณากด Run workflow ในแท็บ Actions ของ GitHub ก่อนครับ</td></tr>';
@@ -91,6 +110,75 @@
         sel.value = next;
         renderDashboard();
       }
+    }
+
+    function renderSeasonCoffeeStats() {
+      const completedGw = (fplData.last_notified_gw && fplData.last_notified_gw > 0)
+        ? Math.min(fplData.last_notified_gw, fplData.max_gw)
+        : fplData.max_gw;
+
+      document.getElementById('seasonCoffeeHeader').innerText =
+        `สรุปยอดค่ากาแฟสะสมทั้งฤดูกาล (GW1 – GW${completedGw})`;
+
+      const statsMap = {};
+      fplData.managers.forEach(m => {
+        statsMap[m.id] = {
+          id: m.id,
+          team_name: m.team_name,
+          player_name: m.player_name,
+          free: 0,
+          even: 0,
+          paid: 0
+        };
+      });
+
+      const totalPlayers = fplData.managers.length;
+
+      for (let gw = 1; gw <= completedGw; gw++) {
+        const gwRanked = fplData.managers.map(m => {
+          const rec = m.history[gw] || { raw: 0, hit: 0, net: 0, total: 0 };
+          return { id: m.id, ...rec };
+        }).sort((a, b) => b.net - a.net || b.raw - a.raw);
+
+        gwRanked.forEach((p, idx) => {
+          const rank = idx + 1;
+          if (rank <= 3) {
+            statsMap[p.id].free += 1;
+          } else if (rank > totalPlayers - 3) {
+            statsMap[p.id].paid += 1;
+          } else {
+            statsMap[p.id].even += 1;
+          }
+        });
+      }
+
+      const summaryList = Object.values(statsMap).map(s => ({
+        ...s,
+        balance: s.free - s.paid
+      })).sort((a, b) => b.balance - a.balance || b.free - a.free || a.paid - b.paid);
+
+      const tbody = document.getElementById('seasonCoffeeBody');
+      tbody.innerHTML = '';
+
+      summaryList.forEach((s, idx) => {
+        let netBadge = `<span class="badge draw">0 แก้ว</span>`;
+        if (s.balance > 0) {
+          netBadge = `<span class="badge win">+${s.balance} แก้ว</span>`;
+        } else if (s.balance < 0) {
+          netBadge = `<span class="badge lose">${s.balance} แก้ว</span>`;
+        }
+
+        tbody.innerHTML += `
+          <tr>
+            <td><strong>#${idx + 1}</strong></td>
+            <td><strong>${s.team_name}</strong><br><small style="color:#94a3b8">${s.player_name}</small></td>
+            <td class="num-col" style="color:#4ade80; font-weight:bold;">${s.free}</td>
+            <td class="num-col" style="color:#cbd5e1;">${s.even}</td>
+            <td class="num-col" style="color:#f87171; font-weight:bold;">${s.paid}</td>
+            <td class="num-col">${netBadge}</td>
+          </tr>
+        `;
+      });
     }
 
     function renderDashboard() {
