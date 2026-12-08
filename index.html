@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FPL Coffee League Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .container { max-width: 1000px; margin: 0 auto; }
+    h1 { text-align: center; margin-bottom: 5px; }
+    .subtitle { text-align: center; color: #94a3b8; margin-bottom: 24px; }
+    .controls { display: flex; justify-content: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+    select, button { padding: 10px 16px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 15px; cursor: pointer; }
+    button:hover { background: #334155; }
+    .card { background: #1e293b; border-radius: 12px; padding: 20px; margin-bottom: 24px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { padding: 12px; text-align: left; border-bottom: 1px solid #334155; }
+    th { color: #94a3b8; font-weight: 600; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: bold; display: inline-block; }
+    .win { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid #22c55e; }
+    .draw { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid #64748b; }
+    .lose { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; }
+    .hit-text { color: #f87171; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1 id="leagueTitle">FPL Coffee League ☕</h1>
+    <div class="subtitle">Top 3 กินกาแฟฟรี | กลางตารางเสมอตัว | Bottom 3 เจ้ามือจ่าย</div>
+
+    <div class="controls">
+      <button onclick="changeGW(-1)">◀ สัปดาห์ก่อนหน้า</button>
+      <select id="gwSelect" onchange="renderDashboard()"></select>
+      <button onclick="changeGW(1)">สัปดาห์ถัดไป ▶</button>
+      <select id="chartMode" onchange="renderChart()">
+        <option value="net">กราฟ: แต้มสุทธิรายสัปดาห์ (Net GW)</option>
+        <option value="total">กราฟ: แต้มสะสมรวม (Total Points)</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <h3 id="tableHeader" style="margin-top:0;">ตารางคะแนนประจำสัปดาห์</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>อันดับ</th>
+            <th>ทีม / ผู้จัดการทีม</th>
+            <th>แต้มดิบ</th>
+            <th>หักเปลี่ยนตัว</th>
+            <th>แต้มสุทธิ</th>
+            <th>สถานะค่ากาแฟ</th>
+          </tr>
+        </thead>
+        <tbody id="standingsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <canvas id="fplChart" height="120"></canvas>
+    </div>
+  </div>
+
+  <script>
+    let fplData = null;
+    let chartInstance = null;
+
+    async function init() {
+      try {
+        const res = await fetch('data.json?t=' + Date.now());
+        fplData = await res.json();
+        document.getElementById('leagueTitle').innerText = fplData.league_name + ' ☕';
+
+        const gwSelect = document.getElementById('gwSelect');
+        for (let i = fplData.max_gw; i >= 1; i--) {
+          const opt = document.createElement('option');
+          opt.value = i;
+          opt.innerText = `Gameweek ${i}`;
+          gwSelect.appendChild(opt);
+        }
+        renderDashboard();
+      } catch (e) {
+        document.getElementById('standingsBody').innerHTML = '<tr><td colspan="6">ยังไม่มีไฟล์ data.json กรุณากด Run workflow ในแท็บ Actions ของ GitHub ก่อนครับ</td></tr>';
+      }
+    }
+
+    function changeGW(delta) {
+      const sel = document.getElementById('gwSelect');
+      const next = parseInt(sel.value) + delta;
+      if (next >= 1 && next <= fplData.max_gw) {
+        sel.value = next;
+        renderDashboard();
+      }
+    }
+
+    function renderDashboard() {
+      const gw = document.getElementById('gwSelect').value;
+      document.getElementById('tableHeader').innerText = `สรุปผล Gameweek ${gw} (นับจากแต้มสุทธิหลังหักลบ)`;
+
+      const ranked = fplData.managers.map(m => {
+        const rec = m.history[gw] || { raw: 0, hit: 0, net: 0, total: 0 };
+        return { ...m, ...rec };
+      }).sort((a, b) => b.net - a.net || b.raw - a.raw);
+
+      const totalPlayers = ranked.length;
+      const tbody = document.getElementById('standingsBody');
+      tbody.innerHTML = '';
+
+      ranked.forEach((p, idx) => {
+        const rank = idx + 1;
+        let statusHtml = '<span class="badge draw">เสมอตัว 😐</span>';
+        if (rank <= 3) {
+          statusHtml = '<span class="badge win">ได้กินกาแฟฟรี ☕</span>';
+        } else if (rank > totalPlayers - 3) {
+          statusHtml = '<span class="badge lose">เจ้ามือจ่ายค่ากาแฟ 💸</span>';
+        }
+
+        const hitDisplay = p.hit > 0 ? `<span class="hit-text">-${p.hit}</span>` : '0';
+
+        tbody.innerHTML += `
+          <tr>
+            <td><strong>#${rank}</strong></td>
+            <td><strong>${p.team_name}</strong><br><small style="color:#94a3b8">${p.player_name}</small></td>
+            <td>${p.raw}</td>
+            <td>${hitDisplay}</td>
+            <td><strong style="font-size:18px; color:#38bdf8;">${p.net}</strong></td>
+            <td>${statusHtml}</td>
+          </tr>
+        `;
+      });
+
+      renderChart();
+    }
+
+    function renderChart() {
+      const mode = document.getElementById('chartMode').value;
+      const labels = Array.from({ length: fplData.max_gw }, (_, i) => `GW${i + 1}`);
+      const colors = ['#38bdf8', '#4ade80', '#facc15', '#f87171', '#c084fc', '#fb923c', '#2dd4bf', '#f472b6'];
+
+      const datasets = fplData.managers.map((m, idx) => {
+        const data = labels.map((_, i) => {
+          const gw = i + 1;
+          return m.history[gw] ? m.history[gw][mode] : null;
+        });
+        return {
+          label: m.team_name,
+          data: data,
+          borderColor: colors[idx % colors.length],
+          backgroundColor: colors[idx % colors.length],
+          tension: 0.25,
+          borderWidth: 2.5
+        };
+      });
+
+      if (chartInstance) chartInstance.destroy();
+      const ctx = document.getElementById('fplChart').getContext('2d');
+      chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          plugins: { legend: { labels: { color: '#f8fafc' } } },
+          scales: {
+            x: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
+            y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } }
+          }
+        }
+      });
+    }
+
+    init();
+  </script>
+</body>
+</html>
