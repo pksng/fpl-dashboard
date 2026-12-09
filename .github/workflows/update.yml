@@ -2,7 +2,7 @@ name: Update FPL League Data
 
 on:
   schedule:
-    - cron: '0 1 * * *'
+    - cron: '17 1 * * *'
   workflow_dispatch:
 
 jobs:
